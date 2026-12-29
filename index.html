@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Jochropp'n Heatmap 2026</title>
+<meta name="claude:search" content="Interaktive Heatmap aller Tracks einer Hike-and-Fly-Challenge auf einem dunklen Geländerelief. Man zoomt und verschiebt die Karte in 2D oder dreht sie als 3D-Geländemodell mit überhöhbaren Bergen. Gipfelpunkte zeigen Name, Höhe und Schwierigkeit. Eine dritte Ansicht zeigt alle Tracks in echter Höhe, filterbar nach Aufstieg, Kurzflug und Thermikflug. Ähnlich einer Strava-Heatmap.">
+<style>
+@font-face{font-family:Inter;src:url(fonts/inter-latin.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:dark;--bg:#07090d;--panel:rgba(12,16,22,.82);--line:rgba(255,255,255,.1);--ink:#eef3f7;--mute:#9fb0bf;--blue:#00ADEF}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:fixed;inset:0}
+#map2d,#map3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#map2d{cursor:grab}#map2d.drag{cursor:grabbing}
+#map3d{display:none}
+#labels3d{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.pl{position:absolute;left:0;top:0;white-space:nowrap;font:600 13px Inter,sans-serif;color:#eef3f7;text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:auto;cursor:pointer;padding-left:12px}
+.pl::before{content:"";position:absolute;left:0;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.55)}
+</style>
+<div id="stage">
+<canvas id="map2d" aria-label="Heatmap-Karte, zum Verschieben ziehen, zum Zoomen scrollen oder mit zwei Fingern ziehen"></canvas>
+<canvas id="map3d" aria-label="3D-Geländemodell mit Heatmap, zum Drehen ziehen, zum Zoomen scrollen"></canvas>
+<div id="labels3d"></div>
+</div>
+
+<style>
+header{position:fixed;left:12px;top:12px;right:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;justify-content:space-between;pointer-events:none}
+header>*{pointer-events:auto}
+.card{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+h1{margin:0;font-size:22px;line-height:1.1;font-weight:700}
+.sub{margin:4px 0 0;color:var(--mute);font-size:14px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}
+.seg{display:flex;background:rgba(255,255,255,.06);border-radius:10px;padding:3px}
+.seg button{border:0;background:none;min-width:56px;height:38px;border-radius:8px;font-weight:600;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--blue);color:#001623}
+.btn{border:1px solid var(--line);background:rgba(255,255,255,.05);height:44px;padding:0 14px;border-radius:10px;cursor:pointer;font-weight:500}
+.btn[aria-pressed=false]{color:var(--mute)}
+.btn:focus-visible,.seg button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#exWrap{display:none;align-items:center;gap:8px;padding:0 6px;height:44px}
+#exWrap label{color:var(--mute);font-size:13px}
+#ex{width:110px;accent-color:var(--blue)}
+.btn.tr{display:none;align-items:center;gap:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%}
+.btn[aria-pressed=false] .dot{opacity:.3}
+.seg button{padding:0 10px}
+</style>
+<header>
+<div class="card">
+<h1>Jochropp'n Ridnaun H&amp;F 2026</h1>
+<p class="sub" id="sub">Heatmap aller 1.027 Tracks der Challenge</p>
+</div>
+<div class="card tools">
+<div class="seg" role="group" aria-label="Ansicht">
+<button id="v2" aria-pressed="true">2D</button>
+<button id="v3" aria-pressed="false">3D</button>
+<button id="v4" aria-pressed="false">3D-Tracks</button>
+</div>
+<button class="btn tr" id="fh" aria-pressed="true"><i class="dot" style="background:#ffb547"></i>Aufstieg</button>
+<button class="btn tr" id="ff" aria-pressed="true"><i class="dot" style="background:#3fd0ff"></i>Kurzflug</button>
+<button class="btn tr" id="ft" aria-pressed="true"><i class="dot" style="background:#ff5ad1"></i>Thermikflug</button>
+<button class="btn" id="pk" aria-pressed="true">Gipfel</button>
+<div id="exWrap"><label for="ex">Überhöhung</label><input id="ex" type="range" min="1" max="3" step="0.1" value="1.5"></div>
+<button class="btn" id="reset" aria-label="Ansicht zurücksetzen"><span class="lg">Ansicht zurücksetzen</span><span class="sm">Reset</span></button>
+</div>
+</header>
+
+<style>
+footer{position:fixed;left:12px;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-end;pointer-events:none}
+.legend{padding:10px 14px;font-size:13px;color:var(--mute)}
+.bar{width:180px;height:10px;border-radius:5px;background:linear-gradient(90deg,#0b3a6e,#0096e1 35%,#00bef5 65%,#aaebff 85%,#fff);margin-bottom:4px}
+.legend .row{display:flex;justify-content:space-between}
+.att{font-size:12px;color:rgba(200,214,226,.7);text-shadow:0 0 4px #000;text-align:right}
+#hint{font-size:12px;color:var(--mute);margin-top:6px}
+#tip{position:fixed;display:none;pointer-events:none;max-width:260px;padding:10px 12px;font-size:13px;z-index:5}
+#tip b{display:block;font-size:15px;color:var(--ink)}
+#tip span{color:var(--mute)}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:var(--mute);font-size:15px;background:var(--bg);z-index:9}
+</style>
+<footer>
+<div class="card legend">
+<div id="legHeat"><div class="bar"></div>
+<div class="row"><span>selten</span><span>sehr oft</span></div></div>
+<div id="legTr" style="display:none"><div class="row" style="gap:14px;justify-content:flex-start"><span><i class="dot" style="background:#ffb547"></i> Aufstieg am Boden</span><span><i class="dot" style="background:#3fd0ff"></i> Flug bis 30 min</span><span><i class="dot" style="background:#ff5ad1"></i> Thermikflug über 30 min</span></div></div>
+<div id="hint">Ziehen zum Verschieben · Scrollen oder zwei Finger zum Zoomen</div>
+</div>
+<div class="att">Tracks: Sidekik · Gelände: Mapzen Terrain Tiles, AWS Open Data · Stand 25.12.2026</div>
+</footer>
+<button id="ui" class="card" aria-pressed="true" aria-label="Bedienelemente ausblenden" title="Bedienelemente ein- oder ausblenden">
+<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="o" d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/><path class="c" d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
+</button>
+<style>
+#ui{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));width:48px;height:48px;padding:0;display:grid;place-items:center;cursor:pointer;color:var(--ink);z-index:6}
+#ui:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#ui .c{display:none}
+body.bare #ui .o{display:none} body.bare #ui .c{display:block}
+body.bare header,body.bare footer .legend{display:none!important}
+footer{right:calc(70px + env(safe-area-inset-right))!important}
+.sm{display:none}
+header{left:calc(12px + env(safe-area-inset-left));right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top))}
+footer{left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom))}
+@media (max-width:700px){
+  header{left:8px;right:8px;top:calc(8px + env(safe-area-inset-top));gap:6px;flex-direction:column;align-items:stretch}
+  .card{border-radius:12px}
+  header .card:first-child{padding:8px 12px}
+  h1{font-size:16px}
+  .sub{font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tools{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:6px;scrollbar-width:none}
+  .tools::-webkit-scrollbar{display:none}
+  .tools>*{flex:none}
+  .seg button{min-width:0;height:32px;font-size:13px;padding:0 9px}
+  .btn{height:36px;padding:0 10px;font-size:13px;border-radius:9px}
+  .btn.tr{gap:6px}
+  #exWrap{height:36px;padding:0 2px}
+  #exWrap label{font-size:12px}
+  #ex{width:80px}
+  .lg{display:none}.sm{display:inline}
+  footer{left:8px;bottom:calc(8px + env(safe-area-inset-bottom));right:calc(64px + env(safe-area-inset-right))!important;gap:6px}
+  #ui{right:calc(8px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));width:44px;height:44px}
+  .legend{padding:7px 10px;font-size:12px}
+  .legend .row{flex-wrap:wrap;gap:4px 10px!important}
+  .bar{width:130px;height:8px}
+  #hint{display:none}
+  .att{font-size:10px;text-align:left}
+  .pl{font-size:11px;padding-left:10px}
+  .pl::before{width:6px;height:6px;margin-top:-3px}
+  #tip{max-width:220px;font-size:12px}
+}
+</style>
+<div id="tip" class="card"></div>
+<div id="load">Karte wird geladen …</div>
+
+<script type="importmap">
+{"imports":{"three":"./lib/three.module.min.js","three/addons/controls/OrbitControls.js":"./lib/OrbitControls.js"}}
+</script>
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const meta = await fetch('meta.json').then(r => r.json());
+const load = $('load');
+
+// the map picture, with real progress
+async function loadImage(url) {
+  const r = await fetch(url), total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (total) load.textContent = 'Karte wird geladen … ' + Math.round(got / total * 100) + ' %'; }
+  const blob = new Blob(parts, { type: 'image/jpeg' }), img = new Image(); img.src = URL.createObjectURL(blob); await img.decode(); return img;
+}
+const img = await loadImage('map.jpg');
+load.remove();
+
+const peaks = meta.peaks.slice().sort((a, b) => b.e - a.e);
+let showPeaks = true, mode = '2d';
+const tip = $('tip');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function showTip(p, x, y) {
+  tip.innerHTML = '<b>' + esc(p.n) + '</b>' + esc(p.e) + ' m · ' + esc(p.d) + (p.s ? '<br><span>Startrichtungen: ' + esc(p.s) + '</span>' : '');
+  tip.style.display = 'block';
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.min(innerWidth - w - 8, x + 14) + 'px'; tip.style.top = Math.max(8, Math.min(innerHeight - h - 8, y - h - 10)) + 'px';
+}
+const hideTip = () => { tip.style.display = 'none'; };
+const dur = m => { m = Math.round(m); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min'; };
+
+// ---------- 2D: pan and zoom ----------
+const cv = $('map2d'), g = cv.getContext('2d');
+let dpr = 1, V = { s: 1, x: 0, y: 0 }, fitS = 1;
+function size2d() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+}
+function fit2d() {
+  fitS = Math.min(innerWidth / meta.texW, innerHeight / meta.texH) * 1.02;
+  V.s = fitS; V.x = (innerWidth - meta.texW * V.s) / 2; V.y = (innerHeight - meta.texH * V.s) / 2 + 20;
+}
+function clamp2d() {
+  V.s = Math.max(fitS * 0.7, Math.min(1.8, V.s));
+  const w = meta.texW * V.s, h = meta.texH * V.s, m = 120;
+  V.x = Math.min(innerWidth - m, Math.max(m - w, V.x)); V.y = Math.min(innerHeight - m, Math.max(m - h, V.y));
+}
+let shown2d = [];
+function draw2d() {
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#07090d'; g.fillRect(0, 0, innerWidth, innerHeight);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(img, V.x, V.y, meta.texW * V.s, meta.texH * V.s);
+  shown2d = [];
+  if (!showPeaks) return;
+  const boxes = [], r = Math.max(3, Math.min(6, 3 + V.s * 4));
+  for (const p of peaks) { const x = V.x + p.x * V.s, y = V.y + p.y * V.s; boxes.push([x - r, y - r, x + r, y + r]); }
+  for (const el of document.querySelectorAll('.card')) { const q = el.getBoundingClientRect(); if (q.width) boxes.push([q.left - 4, q.top - 4, q.right + 4, q.bottom + 4]); }
+  g.font = (innerWidth <= 700 ? '600 11px' : '600 13px') + ' Inter, sans-serif'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  for (const p of peaks) {
+    const x = V.x + p.x * V.s, y = V.y + p.y * V.s;
+    if (x < -20 || y < -20 || x > innerWidth + 20 || y > innerHeight + 20) continue;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke();
+    shown2d.push({ p, x, y, r });
+    const w = g.measureText(p.n).width;
+    for (const [ox, oy] of [[r + 5, 0], [-r - 5 - w, 0], [-w / 2, -r - 10], [-w / 2, r + 10]]) {
+      const b = [x + ox - 2, y + oy - 9, x + ox + w + 2, y + oy + 9];
+      if (boxes.every(c => b[2] < c[0] || b[0] > c[2] || b[3] < c[1] || b[1] > c[3])) {
+        boxes.push(b); g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(p.n, x + ox, y + oy); g.fillStyle = '#eef3f7'; g.fillText(p.n, x + ox, y + oy); break;
+      }
+    }
+  }
+}
+let raf2 = 0; const req2d = () => { if (!raf2) raf2 = requestAnimationFrame(() => { raf2 = 0; draw2d(); }); };
+function zoomAt(f, cx, cy) { const s0 = V.s; V.s *= f; clamp2d(); const k = V.s / s0; V.x = cx - (cx - V.x) * k; V.y = cy - (cy - V.y) * k; clamp2d(); req2d(); }
+cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+cv.addEventListener('dblclick', e => zoomAt(1.8, e.clientX, e.clientY));
+const ptrs = new Map(); let pinch = null, moved = false;
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; cv.classList.add('drag'); hideTip(); });
+cv.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) { hover2d(e); return; }
+  const prev = ptrs.get(e.pointerId), now = { x: e.clientX, y: e.clientY }; ptrs.set(e.pointerId, now);
+  if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (pinch) { zoomAt(d / pinch.d, mx, my); V.x += mx - pinch.mx; V.y += my - pinch.my; clamp2d(); }
+    pinch = { d, mx, my };
+  } else { V.x += now.x - prev.x; V.y += now.y - prev.y; clamp2d(); }
+  if (Math.hypot(now.x - prev.x, now.y - prev.y) > 1) moved = true;
+  req2d();
+});
+const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) cv.classList.remove('drag'); if (!moved && e.type === 'pointerup') hover2d(e, true); };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+function hover2d(e, tap) {
+  const hit = shown2d.find(h => Math.hypot(h.x - e.clientX, h.y - e.clientY) < h.r + 8);
+  if (hit) showTip(hit.p, e.clientX, e.clientY); else if (!tap || true) hideTip();
+}
+cv.addEventListener('pointerleave', hideTip);
+
+// ---------- 3D: terrain with the heatmap on it ----------
+let three = null;
+async function init3d() {
+  const THREE = await import('three');
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+  const c3 = $('map3d');
+  const renderer = new THREE.WebGLRenderer({ canvas: c3, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#07090d'); scene.fog = new THREE.Fog('#07090d', 60, 140);
+  const Wk = meta.texW * meta.mpp / 1000, Hk = meta.texH * meta.mpp / 1000; // km
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.03, 400);
+  const dj = await fetch('dem.json').then(r => r.json()), raw = Uint8Array.from(atob(dj.u16le), c => c.charCodeAt(0)), dem = new Uint16Array(raw.buffer);
+  const geo = new THREE.PlaneGeometry(Wk, Hk, meta.gw - 1, meta.gh - 1); geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const setEx = ex => { trUni.ex.value = ex; for (let i = 0; i < pos.count; i++) pos.setY(i, (dem[i] - meta.zmin) / 1000 * ex); pos.needsUpdate = true; geo.computeBoundingSphere(); };
+  const tex = new THREE.Texture(img); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.needsUpdate = true;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }), mesh = new THREE.Mesh(geo, mat); scene.add(mesh);
+  // ----- tracks with their real height -----
+  let TR = null, reliefTex = null, trOn = false, lastTr = false;
+  const trUni = { ex: { value: 1.5 }, zmin: { value: meta.zmin }, op: { value: 0.3 } };
+  const lineMat = (col, op, top) => new THREE.ShaderMaterial({
+    uniforms: { ...trUni, col: { value: new THREE.Color(col) }, a: { value: op } },
+    vertexShader: 'uniform float ex; uniform float zmin; varying float vd; void main(){ vec3 p = vec3(position.x, (position.y - zmin) / 1000.0 * ex, position.z); vec4 mv = modelViewMatrix * vec4(p, 1.0); vd = -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 col; uniform float a; varying float vd; void main(){ float f = clamp((140.0 - vd) / 80.0, 0.0, 1.0); gl_FragColor = vec4(col * a * f, 1.0); }',
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: !top
+  });
+  async function loadTracks() {
+    const j = await fetch('tracks3d.json').then(r => r.json());
+    const gz = Uint8Array.from(atob(j.pts), c => c.charCodeAt(0));
+    const buf = new Uint8Array(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    const n = j.n, dv = new DataView(buf.buffer), P = new Float32Array(n * 3), F = buf.subarray(n * 6, n * 7);
+    let x = 0, y = 0, z = 0;
+    for (let i = 0; i < n; i++) {
+      x += dv.getInt16(i * 2, true); y += dv.getInt16(n * 2 + i * 2, true); z += dv.getInt16(n * 4 + i * 2, true);
+      P[i * 3] = x / 8 / meta.texW * Wk - Wk / 2; P[i * 3 + 1] = z; P[i * 3 + 2] = y / 8 / meta.texH * Hk - Hk / 2;
+    }
+    const pc = new Uint32Array(Uint8Array.from(atob(j.pieces), c => c.charCodeAt(0)).buffer), starts = [], owner = [];
+    for (let k = 0; k < pc.length; k += 2) { starts.push(pc[k]); owner.push(pc[k + 1]); }
+    const lists = [[], [], []];
+    for (let k = 0; k < starts.length; k++) { const a = starts[k], b = (k + 1 < starts.length ? starts[k + 1] : n) - 1; for (let i = a; i < b; i++) lists[F[i + 1]].push(i, i + 1); }
+    const pos = new THREE.BufferAttribute(P, 3);
+    const mk = (idx, col, op) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 80); const l = new THREE.LineSegments(g, lineMat(col, op)); l.frustumCulled = false; l.renderOrder = 2; return l; };
+    const layers = [mk(lists[0], '#ffb547', 0.22), mk(lists[1], '#3fd0ff', 0.3), mk(lists[2], '#ff5ad1', 0.42)];
+    scene.add(...layers);
+    const selG = new THREE.BufferGeometry(); selG.setAttribute('position', pos);
+    const sel = new THREE.LineSegments(selG, lineMat('#ffffff', 1, true)); sel.frustumCulled = false; sel.renderOrder = 3; sel.visible = false; scene.add(sel);
+    TR = { P, F, n, starts, owner, info: j.tracks, layers, sel, selG };
+    // a closer, lower view onto where most of the tracks are
+    let sx = 0, sz = 0; for (let i = 0; i < n; i += 7) { sx += P[i * 3]; sz += P[i * 3 + 2]; } const m = Math.ceil(n / 7);
+    const t = new THREE.Vector3(sx / m, 1.6, sz / m);
+    trHome = { t, c: new THREE.Vector3(t.x - 4, 9, t.z + 20) };
+  }
+  function pieceOf(i) { let lo = 0, hi = TR.starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (TR.starts[m] <= i) lo = m; else hi = m - 1; } return lo; }
+  function selectTrack(t) {
+    if (t < 0) { TR.sel.visible = false; return; }
+    const idx = [];
+    for (let k = 0; k < TR.starts.length; k++) if (TR.owner[k] === t) { const a = TR.starts[k], b = (k + 1 < TR.starts.length ? TR.starts[k + 1] : TR.n) - 1; for (let i = a; i < b; i++) idx.push(i, i + 1); }
+    TR.selG.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1)); TR.sel.visible = true;
+  }
+  const M = new THREE.Matrix4();
+  function pick(cx, cy) {
+    M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); const e = M.elements, W = c3.clientWidth, H = c3.clientHeight, P = TR.P, F = TR.F;
+    const vis = TR.layers.map(l => l.visible); let best = -1, bd = 14 * 14;
+    for (let i = 0; i < TR.n; i++) {
+      if (!vis[F[i]]) continue;
+      const x = P[i * 3], y = (P[i * 3 + 1] - meta.zmin) / 1000 * ex, z = P[i * 3 + 2];
+      const w = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w <= 0) continue;
+      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / w + 1) / 2 * W, sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / w) / 2 * H;
+      const d = (sx - cx) ** 2 + (sy - cy) ** 2; if (d < bd) { bd = d; best = i; }
+    }
+    return best < 0 ? -1 : TR.owner[pieceOf(best)];
+  }
+  const label = k => k.p ? 'Start bei ' + k.p : k.air ? 'Flug' : 'Track';
+  function showTrackTip(t, x, y) {
+    const k = TR.info[t], dt = k.d.split('-').reverse().join('.');
+    tip.innerHTML = '<b>' + esc(label(k)) + '</b>' + esc(dt) + (k.air ? ' · ' + dur(k.air) + ' in der Luft' : '');
+    tip.style.display = 'block'; const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.min(innerWidth - w - 8, x + 14) + 'px'; tip.style.top = Math.max(8, Math.min(innerHeight - h - 8, y - h - 10)) + 'px';
+  }
+  let down = null;
+  c3.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+  c3.addEventListener('pointerup', e => {
+    if (!trOn || !TR || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    const t = pick(e.clientX, e.clientY); selectTrack(t); if (t >= 0) showTrackTip(t, e.clientX, e.clientY); else hideTip();
+  });
+  async function setTracks(on) {
+    trOn = on;
+    if (on && !TR) { await loadTracks(); }
+    if (on && !reliefTex) { const im = new Image(); im.src = 'relief.jpg'; await im.decode(); reliefTex = new THREE.Texture(im); reliefTex.colorSpace = THREE.SRGBColorSpace; reliefTex.anisotropy = tex.anisotropy; reliefTex.needsUpdate = true; }
+    mat.map = on ? reliefTex : tex; mat.needsUpdate = true;
+    if (TR) { const want = ['fh', 'ff', 'ft'].map(id => $(id).getAttribute('aria-pressed') === 'true'); TR.layers.forEach((l, k) => l.visible = trOn && want[k]); } if (TR && !on) TR.sel.visible = false;
+    controls.minDistance = on ? 0.25 : 3;
+    if (on !== lastTr) { lastTr = on; home(); }
+  }
+  // a dark skirt under the edges so the block reads as a solid model
+  const controls = new OrbitControls(camera, c3);
+  controls.enableDamping = true; controls.dampingFactor = 0.08; controls.maxPolarAngle = Math.PI * 0.47; controls.minDistance = 3; controls.maxDistance = 120;
+  controls.screenSpacePanning = false;
+  let trHome = null;
+  const home = () => {
+    if (trOn && trHome) { controls.target.copy(trHome.t); camera.position.copy(trHome.c); }
+    else { camera.position.set(0, Wk * 0.45, Hk * 0.85); controls.target.set(0, 0.6, 0); }
+    controls.update();
+  };
+  home();
+  // peak labels
+  const box = $('labels3d'); let ex = +$('ex').value;
+  const els = peaks.map(p => {
+    const d = document.createElement('div'); d.className = 'pl'; d.textContent = p.n;
+    d.addEventListener('pointerenter', e => showTip(p, e.clientX, e.clientY)); d.addEventListener('pointerleave', hideTip);
+    d.addEventListener('click', e => showTip(p, e.clientX, e.clientY));
+    box.append(d); return { p, d };
+  });
+  const v = new THREE.Vector3();
+  function labels() {
+    const W = c3.clientWidth, H = c3.clientHeight, taken = [...document.querySelectorAll('.card')].map(el => { const q = el.getBoundingClientRect(); return [q.left - 4, q.top - 4, q.right + 4, q.bottom + 4]; });
+    const list = els.map(o => {
+      v.set(o.p.x / meta.texW * Wk - Wk / 2, (o.p.e - meta.zmin) / 1000 * ex + 0.05, o.p.y / meta.texH * Hk - Hk / 2);
+      const dist = v.distanceTo(camera.position); v.project(camera);
+      return { o, x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H, z: v.z, dist };
+    }).sort((a, b) => a.dist - b.dist);
+    for (const l of list) {
+      const s = l.o.d.style;
+      if (!showPeaks || l.z > 1 || l.x < 0 || l.y < 0 || l.x > W || l.y > H) { s.display = 'none'; continue; }
+      const w = l.o.w || (l.o.w = l.o.d.offsetWidth || l.o.p.n.length * 7 + 14), b = [l.x - 6, l.y - 9, l.x + w, l.y + 9];
+      const free = taken.every(c => b[2] < c[0] || b[0] > c[2] || b[3] < c[1] || b[1] > c[3]);
+      if (!free) { s.display = 'none'; continue; }
+      taken.push(b); s.display = 'block'; s.transform = 'translate(' + (l.x - 4).toFixed(1) + 'px,' + (l.y - 9).toFixed(1) + 'px)';
+    }
+  }
+  function resize() { const W = innerWidth, H = innerHeight; renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix(); }
+  resize(); setEx(ex);
+  let run = false;
+  function loop() { if (!run) return; controls.update(); renderer.render(scene, camera); labels(); requestAnimationFrame(loop); }
+  three = {
+    start() { run = true; c3.style.display = 'block'; box.style.display = 'block'; resize(); loop(); },
+    stop() { run = false; c3.style.display = 'none'; box.style.display = 'none'; },
+    resize, home, setEx(x) { ex = x; setEx(x); }, setTracks, filt() { if (TR) { const want = ['fh', 'ff', 'ft'].map(id => $(id).getAttribute('aria-pressed') === 'true'); TR.layers.forEach((l, k) => l.visible = trOn && want[k]); } }
+  };
+}
+
+// ---------- controls ----------
+async function setMode(m) {
+  mode = m; hideTip();
+  $('v2').setAttribute('aria-pressed', m === '2d'); $('v3').setAttribute('aria-pressed', m === '3d'); $('v4').setAttribute('aria-pressed', m === 'tr');
+  const tr = m === 'tr'; if (tr) m = '3d'; mode = m;
+  $('exWrap').style.display = m === '3d' ? 'flex' : 'none';
+  for (const b of document.querySelectorAll('.btn.tr')) b.style.display = tr ? 'flex' : 'none';
+  $('legHeat').style.display = tr ? 'none' : ''; $('legTr').style.display = tr ? '' : 'none';
+  $('sub').textContent = tr ? 'Alle 1.027 Tracks mit echter Höhe – Aufstieg, Kurzflug, Thermik' : 'Heatmap aller 1.027 Tracks der Challenge';
+  $('hint').textContent = tr ? 'Ziehen zum Drehen · Rechtsklick oder zwei Finger zum Verschieben · Scrollen zum Zoomen · Linie antippen zeigt den Flug' : m === '3d' ? 'Ziehen zum Drehen · Rechtsklick oder zwei Finger zum Verschieben · Scrollen zum Zoomen' : 'Ziehen zum Verschieben · Scrollen oder zwei Finger zum Zoomen';
+  if (m === '3d') {
+    cv.style.display = 'none';
+    if (!three) { (tr ? $('v4') : $('v3')).textContent = '…'; try { await init3d(); } catch (e) { $('hint').textContent = '3D konnte auf diesem Gerät nicht gestartet werden.'; $('v3').textContent = '3D'; setMode('2d'); return; } $('v3').textContent = '3D'; }
+    if (tr) { $('v4').textContent = '…'; try { await three.setTracks(true); } catch (e) { $('hint').textContent = 'Die Tracks konnten nicht geladen werden.'; } $('v4').textContent = '3D-Tracks'; } else three.setTracks(false);
+    three.start();
+  } else { three && three.stop(); cv.style.display = 'block'; req2d(); }
+}
+$('v2').onclick = () => setMode('2d');
+$('v3').onclick = () => setMode('3d');
+$('v4').onclick = () => setMode('tr');
+for (const id of ['fh', 'ff', 'ft']) $(id).onclick = () => { const b = $(id); b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); three && three.filt(); };
+$('pk').onclick = () => { showPeaks = !showPeaks; $('pk').setAttribute('aria-pressed', showPeaks); req2d(); };
+$('ex').oninput = e => three && three.setEx(+e.target.value);
+$('ui').onclick = () => { const bare = document.body.classList.toggle('bare'); $('ui').setAttribute('aria-pressed', !bare); $('ui').setAttribute('aria-label', bare ? 'Bedienelemente einblenden' : 'Bedienelemente ausblenden'); hideTip(); req2d(); };
+$('reset').onclick = () => { if (mode === '3d' && three) three.home(); else { fit2d(); req2d(); } };
+addEventListener('resize', () => { size2d(); clamp2d(); req2d(); three && three.resize(); });
+size2d(); fit2d(); draw2d();
+}
+</script>
+</body>
+</html>
